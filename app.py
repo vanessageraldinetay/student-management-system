@@ -443,18 +443,49 @@ else:
                 # CREATE TWO COLUMNS
                 chart_col1, chart_col2 = st.columns(2)
 
+                
                 # ENROLLMENT BY COURSE
                 with chart_col1:
                     st.subheader("Enrollment by Course")
                     st.caption("Number of enrollments for each course.")
 
-                    st.bar_chart(
+                    st.vega_lite_chart(
                         chart_df,
-                        x="Course",
-                        y="Total Enrollment",
-                        color="#B9A6BC"
+                        {
+                            "mark": {
+                                "type": "bar",
+                                "color": "#B9A6BC",
+                                "cornerRadiusEnd": 5
+                            },
+                            "encoding": {
+                                "x": {
+                                    "field": "Course",
+                                    "type": "nominal",
+                                    "axis": {"title": "Course"}
+                                },
+                                "y": {
+                                    "field": "Total Enrollment",
+                                    "type": "quantitative",
+                                    "axis": {"title": "Total Enrollment"}
+                                },
+                                "tooltip": [
+                                    {"field": "Course", "type": "nominal"},
+                                    {"field": "Total Enrollment", "type": "quantitative"}
+                                ]
+                            },
+                            "config": {
+                                "background": "#F3F0EA",
+                                "view": {
+                                    "fill": "#F3F0EA",
+                                    "stroke": None
+                                }
+                            }
+                        },
+                        use_container_width=True
                     )
 
+
+                
                 # ENROLLMENT DISTRIBUTION
                 with chart_col2:
                     st.subheader("Enrollment Distribution")
@@ -499,10 +530,18 @@ else:
                                         "type": "quantitative"
                                     }
                                 ]
+                            },
+                            "config": {
+                                "background": "#F3F0EA",
+                                "view": {
+                                    "fill": "#F3F0EA",
+                                    "stroke": None
+                                }
                             }
                         },
                         use_container_width=True
                     )
+
 
             else:
                 st.info("No enrollment data available.")
