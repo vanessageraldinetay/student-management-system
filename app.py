@@ -5,6 +5,7 @@ import hashlib
 import pandas as pd
 import html
 
+
 # =====================================
 # PAGE CONFIGURATION
 # =====================================
@@ -374,7 +375,7 @@ else:
         </p>
 
         <h1 style="color: #FFFFFF !important; margin-bottom: 6px;">
-        Admin Dashboard ✦
+        Admin Dashboard 
         </h1>
 
         <p style="color: #F0EDF0; margin: 0;">
