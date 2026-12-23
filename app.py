@@ -4,6 +4,7 @@ import mysql.connector
 import hashlib
 import pandas as pd
 import html
+from datetime import date
 
 
 # =====================================
@@ -217,7 +218,8 @@ def get_connection():
         port=st.secrets["tidb"]["port"],
         ssl_ca="isrgrootx1.pem",
         ssl_verify_cert=True,
-        ssl_verify_identity=True
+        ssl_verify_identity=True,
+        autocommit=True
     )
 
 
@@ -231,6 +233,25 @@ def hash_password(password):
 
 
 # =====================================
+# ENROLLMENT DATE VALIDATION
+# =====================================
+
+def check_enrollment_dates(final_result, registration, unregistration):
+    """Return an error message, or None when the dates are valid."""
+
+    if final_result == "Withdrawn" and unregistration is None:
+        return "Withdrawn enrollments must have a Date Unregistration."
+
+    if final_result != "Withdrawn" and unregistration is not None:
+        return "Only Withdrawn enrollments can have a Date Unregistration."
+
+    if unregistration is not None and unregistration < registration:
+        return "Date Unregistration cannot be earlier than Date Registration."
+
+    return None
+
+
+# =====================================
 # LOGIN FUNCTION
 # =====================================
 
@@ -241,9 +262,9 @@ def login(username, password):
     password_hash = hash_password(password)
 
     cursor.execute("""
-        SELECT user_id, username, password, role, id_student
+        SELECT user_id, username, role, id_student
         FROM users
-        WHERE username = %s AND password = %s
+        WHERE username = %s AND password_hash = %s
     """, (username, password_hash))
 
     user = cursor.fetchone()
@@ -391,6 +412,8 @@ else:
             "enrollment",
             "assessment_result"
         ]
+
+        selected_table = None
 
         try:
             conn = get_connection()
@@ -602,7 +625,12 @@ else:
 
                 display_data = [
                     {
-                        key: ("—" if value is None else value)
+                        key: (
+                            "—" if value is None
+                            else value.strftime("%d/%m/%Y")
+                            if isinstance(value, date)
+                            else value
+                        )
                         for key, value in row.items()
                     }
                     for row in data
@@ -735,9 +763,12 @@ else:
                             ["M", "F"]
                         )
 
-                        age_band = st.selectbox(
-                            "Age Band",
-                            ["0-35", "35-55", "55<="]
+                        age = st.number_input(
+                            "Age",
+                            min_value=15,
+                            max_value=100,
+                            value=18,
+                            step=1
                         )
 
                     submit_student = st.form_submit_button(
@@ -756,13 +787,13 @@ else:
 
                         cursor.execute("""
                             INSERT INTO student
-                            (id_student, gender, highest_education, age_band)
+                            (id_student, gender, highest_education, age)
                             VALUES (%s, %s, %s, %s)
                         """, (
                             int(student_id),
                             gender,
                             highest_education,
-                            age_band
+                            int(age)
                         ))
 
                         conn.commit()
@@ -880,14 +911,12 @@ else:
                                 )
 
                             with col2:
-                                age_options = ["0-35", "35-55", "55<="]
-
-                                new_age = st.selectbox(
-                                    "Age Band",
-                                    age_options,
-                                    index=age_options.index(
-                                        student_data["age_band"]
-                                    )
+                                new_age = st.number_input(
+                                    "Age",
+                                    min_value=15,
+                                    max_value=100,
+                                    value=int(student_data["age"] or 18),
+                                    step=1
                                 )
 
                                 st.write("**Selected Student ID**")
@@ -908,12 +937,12 @@ else:
                                 UPDATE student
                                 SET gender = %s,
                                     highest_education = %s,
-                                    age_band = %s
+                                    age = %s
                                 WHERE id_student = %s
                             """, (
                                 new_gender,
                                 new_education,
-                                new_age,
+                                int(new_age),
                                 selected_student
                             ))
 
@@ -1039,7 +1068,7 @@ else:
                                     st.markdown(
                                         """
                                         <div style="
-                                            bbackground-color: #F3E8E3;
+                                            background-color: #F3E8E3;
                                             border: 1px solid #C99A8C;
                                             padding: 14px 16px;
                                             border-radius: 8px;
@@ -1808,34 +1837,27 @@ else:
 
                     if students and presentations and lecturers:
 
-                        # DATE CHECKBOXES
-                        has_date_registration = st.checkbox(
-                            "Add Date Registration?",
-                            value=False,
-                            key="add_date_registration"
+                        # DATE INPUTS
+                        date_registration = st.date_input(
+                            "Date Registration",
+                            value=date.today(),
+                            format="DD/MM/YYYY",
+                            key="date_registration_input"
                         )
 
                         has_date_unregistration = st.checkbox(
-                            "Add Date Unregistration?",
+                            "Add Date Unregistration? (Withdrawn only)",
                             value=False,
                             key="add_date_unregistration"
                         )
 
-                        # DATE INPUTS
-                        date_registration_input = None
-                        date_unregistration_input = None
-
-                        if has_date_registration:
-                            date_registration_input = st.text_input(
-                                "Date Registration",
-                                placeholder="Example: -50",
-                                key="date_registration_input"
-                            )
+                        date_unregistration = None
 
                         if has_date_unregistration:
-                            date_unregistration_input = st.text_input(
+                            date_unregistration = st.date_input(
                                 "Date Unregistration",
-                                placeholder="Example: 12",
+                                value=date.today(),
+                                format="DD/MM/YYYY",
                                 key="date_unregistration_input"
                             )
 
@@ -1888,22 +1910,20 @@ else:
                             )
 
                         # SAVE TO DATABASE
+                        date_error = None
+
                         if submit_insert:
+                            date_error = check_enrollment_dates(
+                                final_result,
+                                date_registration,
+                                date_unregistration
+                            )
+
+                        if date_error:
+                            st.error(date_error)
+
+                        elif submit_insert:
                             try:
-                                date_registration = (
-                                    int(date_registration_input)
-                                    if has_date_registration
-                                    and date_registration_input.strip() != ""
-                                    else None
-                                )
-
-                                date_unregistration = (
-                                    int(date_unregistration_input)
-                                    if has_date_unregistration
-                                    and date_unregistration_input.strip() != ""
-                                    else None
-                                )
-
                                 conn = get_connection()
                                 cursor = conn.cursor()
 
@@ -1937,9 +1957,10 @@ else:
                                 st.session_state.enrollment_insert_success = True
                                 st.rerun()
 
-                            except ValueError:
+                            except mysql.connector.IntegrityError:
                                 st.error(
-                                    "Please enter a valid number for the date."
+                                    "This student is already enrolled "
+                                    "in this course presentation."
                                 )
 
                             except mysql.connector.Error as err:
@@ -2067,38 +2088,33 @@ else:
 
                             credits, result, registration, unregistration, lecturer = enrollment_data
 
-                            # DATE REGISTRATION CHECKBOX
-                            has_registration = st.checkbox(
-                                "Has Date Registration?",
-                                value=registration is not None,
-                                key=f"update_reg_{selected_module}_{selected_code}_{selected_student}"
-                            )
-
-                            # DATE UNREGISTRATION CHECKBOX
-                            has_unregistration = st.checkbox(
-                                "Has Date Unregistration?",
-                                value=unregistration is not None,
-                                key=f"update_unreg_{selected_module}_{selected_code}_{selected_student}"
-                            )
-
                             # DATE INPUTS
-                            registration_input = None
-                            unregistration_input = None
+                            row_key = (
+                                f"{selected_module}_{selected_code}_"
+                                f"{selected_student}"
+                            )
 
-                            if has_registration:
-                                registration_input = st.text_input(
-                                    "Date Registration",
-                                    value=str(registration) if registration is not None else "",
-                                    placeholder="Example: -50",
-                                    key=f"update_reg_input_{selected_module}_{selected_code}_{selected_student}"
-                                )
+                            new_registration = st.date_input(
+                                "Date Registration",
+                                value=registration or date.today(),
+                                format="DD/MM/YYYY",
+                                key=f"update_reg_input_{row_key}"
+                            )
+
+                            has_unregistration = st.checkbox(
+                                "Has Date Unregistration? (Withdrawn only)",
+                                value=unregistration is not None,
+                                key=f"update_unreg_{row_key}"
+                            )
+
+                            new_unregistration = None
 
                             if has_unregistration:
-                                unregistration_input = st.text_input(
+                                new_unregistration = st.date_input(
                                     "Date Unregistration",
-                                    value=str(unregistration) if unregistration is not None else "",
-                                    placeholder="Example: 12",
-                                    key=f"update_unreg_input_{selected_module}_{selected_code}_{selected_student}"
+                                    value=unregistration or date.today(),
+                                    format="DD/MM/YYYY",
+                                    key=f"update_unreg_input_{row_key}"
                                 )
 
                             # UPDATE FORM
@@ -2143,22 +2159,20 @@ else:
                                 )
 
                             # SAVE UPDATE
+                            date_error = None
+
                             if submit_update:
+                                date_error = check_enrollment_dates(
+                                    new_result,
+                                    new_registration,
+                                    new_unregistration
+                                )
+
+                            if date_error:
+                                st.error(date_error)
+
+                            elif submit_update:
                                 try:
-                                    new_registration = (
-                                        int(registration_input)
-                                        if has_registration
-                                        and registration_input.strip() != ""
-                                        else None
-                                    )
-
-                                    new_unregistration = (
-                                        int(unregistration_input)
-                                        if has_unregistration
-                                        and unregistration_input.strip() != ""
-                                        else None
-                                    )
-
                                     conn = get_connection()
                                     cursor = conn.cursor()
 
@@ -2189,11 +2203,6 @@ else:
 
                                     st.session_state.enrollment_update_success = True
                                     st.rerun()
-
-                                except ValueError:
-                                    st.error(
-                                        "Please enter a valid number for the date."
-                                    )
 
                                 except mysql.connector.Error as err:
                                     st.error(f"Database error: {err}")
@@ -3302,7 +3311,7 @@ else:
                     )
 
                     age_display = html.escape(
-                        str(student["age_band"] or "-")
+                        str(student["age"] or "-")
                     )
 
                     st.html(f"""
@@ -3350,7 +3359,7 @@ else:
 
                                 <div class="profile-item">
                                     <div class="profile-label">
-                                        👥 Age Band
+                                        👥 Age
                                     </div>
                                     <div class="profile-value">
                                         {age_display}
